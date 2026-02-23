@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Solana Pump Screener</title>
+<style>
+/* ── Reset & Base ──────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #0a0a0f; --card: #12121a; --border: #1a1a2e; --border-hi: #2a2a4e;
+  --text: #e0e0e0; --muted: #888; --dim: #555;
+  --green: #00ff88; --red: #ff4444; --yellow: #ffaa00; --blue: #4488ff;
+  --signal-glow: rgba(0, 255, 136, 0.15);
+}
+html { font-size: 13px; }
+body {
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5; overflow-x: hidden;
+}
+.mono { font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', 'Cascadia Code', monospace; }
+a { color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { cursor: pointer; background: none; border: none; color: var(--text); font: inherit; }
+
+/* ── Layout ────────────────────────────────────────────────────── */
+#app { max-width: 1600px; margin: 0 auto; padding: 12px 16px; }
+
+/* ── Stats Bar ─────────────────────────────────────────────────── */
+.stats-bar {
+  display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+  padding: 10px 16px; background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; margin-bottom: 12px;
+}
+.stats-bar .logo { font-size: 1.1rem; font-weight: 700; color: var(--green); margin-right: 12px; letter-spacing: -0.5px; }
+.stat-item { display: flex; flex-direction: column; gap: 1px; }
+.stat-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+.stat-value { font-size: 1rem; font-weight: 600; }
+.stats-bar .spacer { flex: 1; }
+.stats-bar .updated { font-size: 0.75rem; color: var(--dim); }
+.pulse-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--green); margin-right: 4px; animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+/* ── Filters ───────────────────────────────────────────────────── */
+.filters {
+  display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+  padding: 8px 16px; background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; margin-bottom: 12px; font-size: 0.85rem;
+}
+.filters label { color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.filters input[type="range"] { width: 100px; accent-color: var(--green); }
+.filters input[type="number"] {
+  width: 80px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 4px; color: var(--text); padding: 3px 6px; font-size: 0.8rem;
+}
+.filter-val { color: var(--green); min-width: 28px; text-align: right; }
+
+/* ── Main grid ─────────────────────────────────────────────────── */
+.main-grid { display: grid; grid-template-columns: 340px 1fr; gap: 12px; }
+@media (max-width: 1100px) { .main-grid { grid-template-columns: 1fr; } }
+
+/* ── Signals Panel ─────────────────────────────────────────────── */
+.signals-panel { max-height: calc(100vh - 160px); overflow-y: auto; }
+.signals-panel::-webkit-scrollbar { width: 4px; }
+.signals-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+.panel-title {
+  font-size: 0.85rem; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;
+  display: flex; align-items: center; gap: 6px;
+}
+.panel-title .count { color: var(--green); }
+
+.signal-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; margin-bottom: 8px; cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  position: relative; overflow: hidden;
+}
+.signal-card:hover { border-color: var(--border-hi); }
+.signal-card.glow {
+  box-shadow: 0 0 12px var(--signal-glow);
+  border-color: rgba(0, 255, 136, 0.3);
+}
+.signal-card.new-signal { animation: slideIn 0.4s ease-out; }
+@keyframes slideIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+
+.signal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.signal-addr { display: flex; align-items: center; gap: 6px; }
+.signal-addr .addr { font-weight: 600; letter-spacing: 0.3px; }
+.copy-btn {
+  font-size: 0.7rem; padding: 1px 5px; border: 1px solid var(--border);
+  border-radius: 3px; color: var(--muted); transition: all 0.2s;
+}
+.copy-btn:hover { color: var(--green); border-color: var(--green); }
+.score-badge {
+  padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 0.85rem;
+}
+.signal-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px; font-size: 0.8rem; }
+.signal-metrics .metric { display: flex; flex-direction: column; }
+.signal-metrics .metric-label { color: var(--dim); font-size: 0.7rem; }
+.signal-metrics .metric-value { font-weight: 500; }
+
+/* ── Token Table ───────────────────────────────────────────────── */
+.table-container {
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  overflow: auto; max-height: calc(100vh - 160px);
+}
+.table-container::-webkit-scrollbar { width: 4px; height: 4px; }
+.table-container::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+thead { position: sticky; top: 0; z-index: 2; }
+th {
+  background: #0e0e16; padding: 8px 10px; text-align: right;
+  color: var(--muted); font-weight: 600; font-size: 0.75rem;
+  text-transform: uppercase; letter-spacing: 0.5px;
+  cursor: pointer; user-select: none; white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+th:first-child { text-align: left; }
+th:hover { color: var(--text); }
+th.sorted { color: var(--green); }
+th .sort-arrow { font-size: 0.65rem; margin-left: 2px; }
+
+td {
+  padding: 7px 10px; text-align: right; white-space: nowrap;
+  border-bottom: 1px solid #0f0f18;
+}
+td:first-child { text-align: left; }
+
+tr { transition: background 0.15s; }
+tr:hover { background: rgba(255,255,255,0.02); }
+tr.has-signal { background: rgba(0, 255, 136, 0.03); }
+tr.has-signal:hover { background: rgba(0, 255, 136, 0.06); }
+
+.pos { color: var(--green); }
+.neg { color: var(--red); }
+.token-cell { display: flex; align-items: center; gap: 6px; }
+.token-cell .addr-link { font-weight: 500; }
+.token-cell .copy-btn { font-size: 0.65rem; padding: 0px 3px; }
+.signal-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.ath-badge { font-size: 0.6rem; padding: 0 4px; background: var(--yellow); color: #000; border-radius: 2px; font-weight: 700; }
+
+/* ── Detail Drawer (modal) ─────────────────────────────────────── */
+.drawer-overlay {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.7); z-index: 100; display: none;
+  justify-content: center; align-items: flex-start; padding-top: 40px;
+}
+.drawer-overlay.open { display: flex; }
+.drawer {
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  width: 90%; max-width: 900px; max-height: calc(100vh - 80px);
+  overflow-y: auto; padding: 20px 24px;
+}
+.drawer::-webkit-scrollbar { width: 4px; }
+.drawer::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+.drawer-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.drawer-header h2 { font-size: 1.1rem; font-weight: 600; }
+.drawer-close { font-size: 1.5rem; color: var(--muted); padding: 4px 8px; }
+.drawer-close:hover { color: var(--text); }
+
+.drawer-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.drawer-stat {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 10px;
+}
+.drawer-stat .label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+.drawer-stat .value { font-size: 1rem; font-weight: 600; margin-top: 2px; }
+
+.chart-section { margin-bottom: 16px; }
+.chart-title { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+.chart-container { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+svg.chart { width: 100%; height: 200px; }
+svg.vol-chart { width: 100%; height: 80px; }
+
+/* ── Utilities ─────────────────────────────────────────────────── */
+.hidden { display: none !important; }
+.empty-state { text-align: center; padding: 40px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- Stats Bar -->
+  <div class="stats-bar">
+    <div class="logo">⚡ PUMP SCREENER</div>
+    <div class="stat-item">
+      <span class="stat-label">Active Tokens</span>
+      <span class="stat-value mono" id="stat-tokens">—</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-label">Total Vol (SOL)</span>
+      <span class="stat-value mono" id="stat-volume">—</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-label">Avg MCap</span>
+      <span class="stat-value mono" id="stat-mcap">—</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-label">Active Signals</span>
+      <span class="stat-value mono" id="stat-signals" style="color:var(--green)">—</span>
+    </div>
+    <div class="spacer"></div>
+    <div class="updated"><span class="pulse-dot"></span><span id="stat-updated">—</span></div>
+  </div>
+
+  <!-- Filters -->
+  <div class="filters">
+    <label>Score ≥ <input type="range" id="f-score" min="0" max="1" step="0.05" value="0"> <span class="filter-val mono" id="f-score-val">0</span></label>
+    <label>Min Vol <input type="number" id="f-vol" min="0" step="1" value="0" placeholder="SOL"> SOL</label>
+    <label>Min MCap <input type="number" id="f-mcap" min="0" step="100" value="0" placeholder="SOL"> SOL</label>
+  </div>
+
+  <!-- Main Grid -->
+  <div class="main-grid">
+    <!-- Signals Panel -->
+    <div class="signals-panel">
+      <div class="panel-title">🔔 ML Pump Signals <span class="count" id="signal-count">(0)</span></div>
+      <div id="signals-list"></div>
+    </div>
+
+    <!-- Token Table -->
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr id="table-head"></tr>
+        </thead>
+        <tbody id="table-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Detail Drawer -->
+<div class="drawer-overlay" id="drawer-overlay">
+  <div class="drawer" id="drawer">
+    <div class="drawer-header">
+      <h2 id="drawer-title">Token Detail</h2>
+      <button class="drawer-close" id="drawer-close">&times;</button>
+    </div>
+    <div id="drawer-content"></div>
+  </div>
+</div>
+
+<script>
+// ── State ─────────────────────────────────────────────────────────
+let signalsData = [];
+let tokensData = [];
+let currentMinuteKey = 0;
+let sortCol = 'total_volume';
+let sortDir = -1; // -1 desc, 1 asc
+let prevSignalAddrs = new Set();
+let refreshTimer = null;
+
+// ── Table Columns ─────────────────────────────────────────────────
+const COLUMNS = [
+  { key: 'token_address', label: 'Token', align: 'left' },
+  { key: 'close_price', label: 'Price', fmt: fmtPrice },
+  { key: 'total_volume', label: 'Vol (SOL)', fmt: v => fmtNum(v, 2) },
+  { key: 'trade_count', label: 'Trades', fmt: v => fmtInt(v) },
+  { key: 'unique_traders', label: 'Unique', fmt: v => fmtInt(v) },
+  { key: 'avg_marketcap', label: 'MCap', fmt: v => fmtCompact(v) },
+  { key: 'return_1m', label: '1m%', fmt: fmtPct, color: true },
+  { key: 'return_5min', label: '5m%', fmt: fmtPct, color: true },
+  { key: 'return_10min', label: '10m%', fmt: fmtPct, color: true },
+  { key: 'rsi_14', label: 'RSI', fmt: v => fmtNum(v, 1) },
+  { key: 'order_imbalance', label: 'Imbal', fmt: v => fmtNum(v, 3), color: true },
+  { key: 'token_age_minutes', label: 'Age', fmt: fmtAge },
+  { key: 'signal_score', label: 'Signal', fmt: fmtSignalScore },
+];
+
+// ── Formatters ────────────────────────────────────────────────────
+function fmtNum(v, d = 2) {
+  if (v == null || v === '') return '—';
+  const n = Number(v);
+  if (isNaN(n)) return '—';
+  return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+function fmtInt(v) {
+  if (v == null) return '—';
+  return Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });
+}
+
+function fmtPrice(v) {
+  if (v == null || v === '') return '—';
+  const n = Number(v);
+  if (isNaN(n) || n === 0) return '—';
+  if (n >= 1) return n.toFixed(2);
+  if (n >= 0.001) return n.toFixed(4);
+  if (n >= 0.0000001) return n.toFixed(8);
+  return n.toExponential(3);
+}
+
+function fmtPct(v) {
+  if (v == null || v === '') return '—';
+  const n = Number(v) * 100;
+  if (isNaN(n)) return '—';
+  return (n >= 0 ? '+' : '') + n.toFixed(1) + '%';
+}
+
+function fmtCompact(v) {
+  if (v == null || v === '') return '—';
+  const n = Number(v);
+  if (isNaN(n)) return '—';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return n.toFixed(1);
+}
+
+function fmtAge(v) {
+  if (v == null || v === '') return '—';
+  const m = Number(v);
+  if (isNaN(m)) return '—';
+  if (m < 60) return Math.round(m) + 'm';
+  if (m < 1440) return (m / 60).toFixed(1) + 'h';
+  return (m / 1440).toFixed(1) + 'd';
+}
+
+function fmtSignalScore(v) {
+  if (v == null || v === '' || Number(v) === 0) return '—';
+  return Number(v).toFixed(3);
+}
+
+function fmtRelTime(minuteKey) {
+  const diff = currentMinuteKey - minuteKey;
+  if (diff <= 0) return 'now';
+  if (diff < 60) return diff + 'm ago';
+  if (diff < 1440) return Math.floor(diff / 60) + 'h ago';
+  return Math.floor(diff / 1440) + 'd ago';
+}
+
+function scoreColor(s) {
+  if (s == null) return 'var(--muted)';
+  const n = Number(s);
+  if (n >= 0.8) return 'var(--green)';
+  if (n >= 0.6) return 'var(--yellow)';
+  if (n >= 0.5) return 'var(--red)';
+  return 'var(--muted)';
+}
+
+function retColor(v) {
+  if (v == null) return '';
+  const n = Number(v);
+  if (n > 0) return 'pos';
+  if (n < 0) return 'neg';
+  return '';
+}
+
+function truncAddr(addr) {
+  if (!addr || addr.length < 10) return addr || '—';
+  return addr.slice(0, 6) + '…' + addr.slice(-4);
+}
+
+function copyAddr(addr) {
+  navigator.clipboard.writeText(addr).then(() => {
+    // brief feedback
+  }).catch(() => {});
+}
+
+// ── Filters ───────────────────────────────────────────────────────
+const fScore = document.getElementById('f-score');
+const fScoreVal = document.getElementById('f-score-val');
+const fVol = document.getElementById('f-vol');
+const fMcap = document.getElementById('f-mcap');
+
+fScore.addEventListener('input', () => { fScoreVal.textContent = fScore.value; renderAll(); });
+fVol.addEventListener('input', () => renderAll());
+fMcap.addEventListener('input', () => renderAll());
+
+function passesFilter(row) {
+  const minScore = parseFloat(fScore.value) || 0;
+  const minVol = parseFloat(fVol.value) || 0;
+  const minMcap = parseFloat(fMcap.value) || 0;
+  if (minScore > 0 && (Number(row.signal_score) || 0) < minScore) return false;
+  if (minVol > 0 && Number(row.total_volume) < minVol) return false;
+  if (minMcap > 0 && Number(row.avg_marketcap) < minMcap) return false;
+  return true;
+}
+
+// ── Fetch Data ────────────────────────────────────────────────────
+async function fetchJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+async function refreshData() {
+  try {
+    const [statsRes, signalsRes, tokensRes] = await Promise.all([
+      fetchJSON('/api/stats'),
+      fetchJSON('/api/signals'),
+      fetchJSON('/api/tokens'),
+    ]);
+
+    // Stats
+    currentMinuteKey = Number(statsRes.current_minute_key);
+    document.getElementById('stat-tokens').textContent = fmtInt(statsRes.active_tokens);
+    document.getElementById('stat-volume').textContent = fmtNum(statsRes.total_volume, 1);
+    document.getElementById('stat-mcap').textContent = fmtCompact(statsRes.avg_marketcap);
+    document.getElementById('stat-signals').textContent = statsRes.active_signals;
+    document.getElementById('stat-updated').textContent = new Date().toLocaleTimeString();
+
+    // Track new signals for animation
+    const newAddrs = new Set(signalsRes.signals.map(s => s.token_address));
+    const justAppeared = new Set();
+    for (const addr of newAddrs) {
+      if (!prevSignalAddrs.has(addr)) justAppeared.add(addr);
+    }
+    prevSignalAddrs = newAddrs;
+
+    signalsData = signalsRes.signals;
+    tokensData = tokensRes.tokens;
+
+    currentMinuteKey = Number(signalsRes.current_minute_key) || currentMinuteKey;
+
+    renderAll(justAppeared);
+  } catch (err) {
+    console.error('Refresh error:', err);
+  }
+}
+
+// ── Render ────────────────────────────────────────────────────────
+function renderAll(justAppeared = new Set()) {
+  renderSignals(justAppeared);
+  renderTable();
+}
+
+function renderSignals(justAppeared = new Set()) {
+  const container = document.getElementById('signals-list');
+  const filtered = signalsData.filter(passesFilter);
+  // Sort by score desc
+  filtered.sort((a, b) => Number(b.signal_score) - Number(a.signal_score));
+
+  document.getElementById('signal-count').textContent = `(${filtered.length})`;
+
+  if (filtered.length === 0) {
+    container.innerHTML = '<div class="empty-state">No active signals</div>';
+    return;
+  }
+
+  container.innerHTML = filtered.map(s => {
+    const isNew = justAppeared.has(s.token_address);
+    const isStrong = Number(s.signal_score) >= 0.7;
+    return `
+    <div class="signal-card ${isStrong ? 'glow' : ''} ${isNew ? 'new-signal' : ''}"
+         onclick="openDetail('${s.token_address}')">
+      <div class="signal-header">
+        <div class="signal-addr">
+          <span class="addr mono">${truncAddr(s.token_address)}</span>
+          <button class="copy-btn" onclick="event.stopPropagation();copyAddr('${s.token_address}')">📋</button>
+          <a href="https://solscan.io/token/${s.token_address}" target="_blank" rel="noopener"
+             onclick="event.stopPropagation()" style="font-size:0.7rem;color:var(--muted)">↗</a>
+        </div>
+        <span class="score-badge mono" style="background:${scoreColor(s.signal_score)}22;color:${scoreColor(s.signal_score)}">
+          ${Number(s.signal_score).toFixed(3)}
+        </span>
+      </div>
+      <div class="signal-metrics mono">
+        <div class="metric"><span class="metric-label">MCap</span><span class="metric-value">${fmtCompact(s.avg_marketcap)}</span></div>
+        <div class="metric"><span class="metric-label">Vol</span><span class="metric-value">${fmtNum(s.total_volume, 1)} SOL</span></div>
+        <div class="metric"><span class="metric-label">Age</span><span class="metric-value">${fmtAge(s.token_age_minutes)}</span></div>
+        <div class="metric"><span class="metric-label">1m%</span><span class="metric-value ${retColor(s.return_1m)}">${fmtPct(s.return_1m)}</span></div>
+        <div class="metric"><span class="metric-label">5m%</span><span class="metric-value ${retColor(s.return_5min)}">${fmtPct(s.return_5min)}</span></div>
+        <div class="metric"><span class="metric-label">10m%</span><span class="metric-value ${retColor(s.return_10min)}">${fmtPct(s.return_10min)}</span></div>
+        <div class="metric"><span class="metric-label">RSI</span><span class="metric-value">${fmtNum(s.rsi_14, 1)}</span></div>
+        <div class="metric"><span class="metric-label">Trades</span><span class="metric-value">${fmtInt(s.trade_count)}</span></div>
+        <div class="metric"><span class="metric-label">${fmtRelTime(Number(s.minute_key))}</span><span class="metric-value" style="color:var(--dim)">⏱</span></div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderTable() {
+  // Render header
+  const headRow = document.getElementById('table-head');
+  headRow.innerHTML = COLUMNS.map(col => {
+    const isSorted = sortCol === col.key;
+    const arrow = isSorted ? (sortDir === 1 ? '▲' : '▼') : '';
+    return `<th class="${isSorted ? 'sorted' : ''}" onclick="setSort('${col.key}')" style="text-align:${col.align || 'right'}">
+      ${col.label}<span class="sort-arrow">${arrow}</span>
+    </th>`;
+  }).join('');
+
+  // Filter and sort
+  let rows = tokensData.filter(passesFilter);
+  rows.sort((a, b) => {
+    let av = a[sortCol], bv = b[sortCol];
+    if (sortCol === 'token_address') return sortDir * String(av || '').localeCompare(String(bv || ''));
+    av = Number(av) || 0; bv = Number(bv) || 0;
+    return sortDir * (av - bv);
+  });
+
+  const tbody = document.getElementById('table-body');
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="' + COLUMNS.length + '" class="empty-state">No tokens match filters</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = rows.map(row => {
+    const hasSignal = row.signal_score != null && Number(row.signal_score) > 0;
+    const isATH = row.is_new_ath == true || row.is_new_ath === 't' || row.is_new_ath === 1;
+    return `<tr class="${hasSignal ? 'has-signal' : ''}" onclick="openDetail('${row.token_address}')" style="cursor:pointer">
+      ${COLUMNS.map(col => {
+        if (col.key === 'token_address') {
+          return `<td style="text-align:left"><div class="token-cell">
+            ${hasSignal ? `<span class="signal-dot" style="background:${scoreColor(row.signal_score)}"></span>` : ''}
+            <a href="https://solscan.io/token/${row.token_address}" target="_blank" rel="noopener"
+               class="addr-link mono" onclick="event.stopPropagation()">${truncAddr(row.token_address)}</a>
+            <button class="copy-btn" onclick="event.stopPropagation();copyAddr('${row.token_address}')">📋</button>
+            ${isATH ? '<span class="ath-badge">ATH</span>' : ''}
+          </div></td>`;
+        }
+        if (col.key === 'signal_score') {
+          const v = row.signal_score;
+          const display = col.fmt(v);
+          return `<td><span class="mono" style="color:${scoreColor(v)}">${display}</span></td>`;
+        }
+        const val = row[col.key];
+        const display = col.fmt ? col.fmt(val) : (val ?? '—');
+        const cls = col.color ? retColor(val) : '';
+        return `<td class="${cls} mono">${display}</td>`;
+      }).join('')}
+    </tr>`;
+  }).join('');
+}
+
+// ── Sorting ───────────────────────────────────────────────────────
+window.setSort = function(col) {
+  if (sortCol === col) {
+    sortDir *= -1;
+  } else {
+    sortCol = col;
+    sortDir = -1;
+  }
+  renderTable();
+};
+
+// ── Detail Drawer ─────────────────────────────────────────────────
+const overlay = document.getElementById('drawer-overlay');
+const drawerClose = document.getElementById('drawer-close');
+
+drawerClose.addEventListener('click', closeDetail);
+overlay.addEventListener('click', (e) => { if (e.target === overlay) closeDetail(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetail(); });
+
+function closeDetail() { overlay.classList.remove('open'); }
+
+window.openDetail = async function(address) {
+  overlay.classList.add('open');
+  const title = document.getElementById('drawer-title');
+  const content = document.getElementById('drawer-content');
+  title.innerHTML = `<span class="mono">${truncAddr(address)}</span>
+    <a href="https://solscan.io/token/${address}" target="_blank" rel="noopener" style="font-size:0.8rem;margin-left:8px">Solscan ↗</a>
+    <button class="copy-btn" onclick="copyAddr('${address}')" style="margin-left:4px">📋 Copy</button>`;
+  content.innerHTML = '<div class="empty-state">Loading...</div>';
+
+  try {
+    const [detailRes, chartRes] = await Promise.all([
+      fetchJSON(`/api/token/${address}`),
+      fetchJSON(`/api/token/${address}/chart`),
+    ]);
+
+    const latest = detailRes.features[0];
+    if (!latest) {
+      content.innerHTML = '<div class="empty-state">No data available</div>';
+      return;
+    }
+
+    // Build stats grid
+    const statFields = [
+      ['Price', fmtPrice(latest.close_price)],
+      ['Open', fmtPrice(latest.open_price)],
+      ['High', fmtPrice(latest.high_price)],
+      ['Low', fmtPrice(latest.low_price)],
+      ['Volume', fmtNum(latest.total_volume, 2) + ' SOL'],
+      ['Trades', fmtInt(latest.trade_count)],
+      ['Unique Traders', fmtInt(latest.unique_traders)],
+      ['MCap', fmtCompact(latest.avg_marketcap) + ' SOL'],
+      ['Liquidity', fmtCompact(latest.avg_liquidity) + ' SOL'],
+      ['VWAP', fmtPrice(latest.vwap)],
+      ['Order Imbalance', fmtNum(latest.order_imbalance, 3)],
+      ['Buy/Sell', `${fmtInt(latest.buy_count)} / ${fmtInt(latest.sell_count)}`],
+      ['RSI 14', fmtNum(latest.rsi_14, 1)],
+      ['MACD', fmtNum(latest.macd, 6)],
+      ['MACD Hist', fmtNum(latest.macd_hist, 6)],
+      ['EMA Short', fmtPrice(latest.ema_short)],
+      ['EMA Long', fmtPrice(latest.ema_long)],
+      ['Ret 1m', fmtPct(latest.return_1m), retColor(latest.return_1m)],
+      ['Ret 5m', fmtPct(latest.return_5min), retColor(latest.return_5min)],
+      ['Ret 10m', fmtPct(latest.return_10min), retColor(latest.return_10min)],
+      ['Ret 20m', fmtPct(latest.return_20min), retColor(latest.return_20min)],
+      ['Ret 60m', fmtPct(latest.return_60min), retColor(latest.return_60min)],
+      ['Vol 1m', fmtNum(latest.volatility_1min, 6)],
+      ['Vol 5m', fmtNum(latest.volatility_5min, 6)],
+      ['Vol 10m', fmtNum(latest.volatility_10min, 6)],
+      ['Vol 60m', fmtNum(latest.volatility_60min, 6)],
+      ['Age', fmtAge(latest.token_age_minutes)],
+      ['Turnover', fmtNum(latest.turnover_ratio, 4)],
+      ['Vol Accel', fmtNum(latest.volume_acceleration, 4)],
+      ['Score', latest.score != null ? fmtNum(latest.score, 4) : '—'],
+    ];
+
+    // Signal info
+    let signalHTML = '';
+    if (detailRes.signals.length > 0) {
+      signalHTML = `<div class="chart-section">
+        <div class="chart-title">🔔 Pump Signals (last 60 min)</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${detailRes.signals.map(s => `
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
+              <span class="mono" style="color:${scoreColor(s.score)};font-weight:700">${Number(s.score).toFixed(3)}</span>
+              <span style="color:var(--dim);font-size:0.75rem;margin-left:6px">${fmtRelTime(Number(s.minute_key))}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>`;
+    }
+
+    // Build chart
+    const chartData = chartRes.chart;
+    const priceChart = buildSVGChart(chartData, 'close_price', 'Price');
+    const volChart = buildSVGVolChart(chartData, 'total_volume');
+
+    content.innerHTML = `
+      <div class="drawer-stats">
+        ${statFields.map(([label, value, cls]) => `
+          <div class="drawer-stat">
+            <div class="label">${label}</div>
+            <div class="value mono ${cls || ''}">${value}</div>
+          </div>
+        `).join('')}
+      </div>
+      ${signalHTML}
+      <div class="chart-section">
+        <div class="chart-title">📈 Price (last 120 min)</div>
+        <div class="chart-container">${priceChart}</div>
+      </div>
+      <div class="chart-section">
+        <div class="chart-title">📊 Volume (last 120 min)</div>
+        <div class="chart-container">${volChart}</div>
+      </div>
+    `;
+
+  } catch (err) {
+    content.innerHTML = `<div class="empty-state">Error: ${err.message}</div>`;
+  }
+};
+
+// ── SVG Charts ────────────────────────────────────────────────────
+function buildSVGChart(data, field, label) {
+  if (!data || data.length < 2) return '<div class="empty-state">Not enough data</div>';
+
+  const W = 850, H = 200, PX = 50, PY = 20;
+  const values = data.map(d => Number(d[field]) || 0);
+  const minV = Math.min(...values);
+  const maxV = Math.max(...values);
+  const range = maxV - minV || 1;
+
+  const xScale = i => PX + (i / (data.length - 1)) * (W - PX * 2);
+  const yScale = v => PY + (1 - (v - minV) / range) * (H - PY * 2);
+
+  const points = values.map((v, i) => `${xScale(i).toFixed(1)},${yScale(v).toFixed(1)}`).join(' ');
+  const areaPoints = points + ` ${xScale(data.length - 1).toFixed(1)},${H - PY} ${PX},${H - PY}`;
+
+  // Y-axis labels
+  const yLabels = [minV, minV + range * 0.25, minV + range * 0.5, minV + range * 0.75, maxV];
+  const yLabelSVG = yLabels.map(v => `
+    <text x="${PX - 4}" y="${yScale(v) + 3}" text-anchor="end" fill="#555" font-size="9" font-family="monospace">${fmtPrice(v)}</text>
+    <line x1="${PX}" y1="${yScale(v)}" x2="${W - PX}" y2="${yScale(v)}" stroke="#1a1a2e" stroke-width="0.5"/>
+  `).join('');
+
+  // X-axis labels (every ~20 points)
+  const step = Math.max(1, Math.floor(data.length / 6));
+  const xLabelSVG = data.filter((_, i) => i % step === 0 || i === data.length - 1).map((d, _, arr) => {
+    const i = data.indexOf(d);
+    const diff = Number(data[data.length - 1].minute_key) - Number(d.minute_key);
+    return `<text x="${xScale(i)}" y="${H - 2}" text-anchor="middle" fill="#555" font-size="9" font-family="monospace">${diff}m ago</text>`;
+  }).join('');
+
+  const trend = values[values.length - 1] >= values[0];
+  const lineColor = trend ? 'var(--green)' : 'var(--red)';
+  const fillColor = trend ? 'rgba(0,255,136,0.08)' : 'rgba(255,68,68,0.08)';
+
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    ${yLabelSVG}
+    ${xLabelSVG}
+    <polygon points="${areaPoints}" fill="${fillColor}"/>
+    <polyline points="${points}" fill="none" stroke="${lineColor}" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="${xScale(values.length - 1)}" cy="${yScale(values[values.length - 1])}" r="3" fill="${lineColor}"/>
+  </svg>`;
+}
+
+function buildSVGVolChart(data, field) {
+  if (!data || data.length < 2) return '<div class="empty-state">Not enough data</div>';
+
+  const W = 850, H = 80, PX = 50, PY = 10;
+  const values = data.map(d => Number(d[field]) || 0);
+  const maxV = Math.max(...values) || 1;
+  const barW = Math.max(1, (W - PX * 2) / data.length - 1);
+
+  const bars = values.map((v, i) => {
+    const x = PX + (i / data.length) * (W - PX * 2);
+    const h = (v / maxV) * (H - PY * 2);
+    const y = H - PY - h;
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="rgba(68,136,255,0.5)" rx="1"/>`;
+  }).join('');
+
+  return `<svg class="vol-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <text x="${PX - 4}" y="${PY + 8}" text-anchor="end" fill="#555" font-size="9" font-family="monospace">${fmtCompact(maxV)}</text>
+    ${bars}
+  </svg>`;
+}
+
+// ── Init ──────────────────────────────────────────────────────────
+(async function init() {
+  await refreshData();
+  refreshTimer = setInterval(refreshData, 10000);
+})();
+</script>
+</body>
+</html>
